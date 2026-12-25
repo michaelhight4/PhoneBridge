@@ -125,6 +125,62 @@ describe("CLI commands", () => {
     }
   });
 
+  it("applies --relay / -r to status and every other device command when the saved relay is stale", async () => {
+    const staleRelay = new MockRelay();
+    const liveRelay = new MockRelay();
+    const home = await tempHome();
+    let device: MockDevice | undefined;
+    let moved: MockDevice | undefined;
+    try {
+      await staleRelay.listen();
+      await liveRelay.listen();
+      device = await MockDevice.create({ relayUrl: staleRelay.url(), autoPair: true, level: "full" });
+      const { link } = await device.createOffer(staleRelay);
+      const pair = capture();
+      expect(await runCli(["--home", home, "pair", link, "--level", "full"], pair.io)).toBe(0);
+      const paired = JSON.parse(pair.stdout.join("")) as Record<string, unknown>;
+      expect(paired["relay"]).toBe(staleRelay.url());
+
+      // The saved relay goes away; the device is now only reachable through the new relay URL.
+      await device.stop();
+      await staleRelay.close();
+      moved = await MockDevice.create({
+        identity: device.identity,
+        relayUrl: liveRelay.url(),
+        level: "full",
+      });
+
+      const status = capture();
+      expect(await runCli(["--home", home, "status", "--relay", liveRelay.url()], status.io)).toBe(0);
+      const statusResult = JSON.parse(status.stdout.join("")) as Record<string, unknown>;
+      expect((statusResult["result"] as Record<string, unknown>)["device"]).toBe("Mock Pixel");
+      expect(moved.received.some((entry) => entry.cmd === "status")).toBe(true);
+
+      const notifications = capture();
+      expect(
+        await runCli(["--home", home, "notifications", "--relay", liveRelay.url()], notifications.io),
+      ).toBe(0);
+      expect(moved.received.some((entry) => entry.cmd === "notifications")).toBe(true);
+
+      const tap = capture();
+      expect(await runCli(["--home", home, "tap", "10", "20", "-r", liveRelay.url()], tap.io)).toBe(0);
+      expect(
+        moved.received.some(
+          (entry) => entry.cmd === "tap" && entry.args["x"] === 10 && entry.args["y"] === 20,
+        ),
+      ).toBe(true);
+
+      const tree = capture();
+      expect(await runCli(["--home", home, "ui-tree", "--relay", liveRelay.url()], tree.io)).toBe(0);
+      expect(moved.received.some((entry) => entry.cmd === "ui_tree")).toBe(true);
+    } finally {
+      await moved?.stop();
+      await device?.stop();
+      await liveRelay.close();
+      await staleRelay.close();
+    }
+  });
+
   it("reports usage errors with exit code 2", async () => {
     const home = await tempHome();
     const bad = capture();

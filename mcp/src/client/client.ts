@@ -269,15 +269,24 @@ export class PhoneBridgeClient {
   }
 
   /** Opens (or reuses) a Noise session with a paired device. */
-  async connect(ref?: string, options: { handshakeTimeoutMs?: number } = {}): Promise<DeviceSession> {
+  async connect(
+    ref?: string,
+    options: { handshakeTimeoutMs?: number; relayUrl?: string } = {},
+  ): Promise<DeviceSession> {
     const record = this.keystore.resolve(ref);
-    if (this.session !== undefined && this.session.device.peerId === record.peerId && this.session.isReady) {
+    const target = targetWithRelayOverride(record, options.relayUrl);
+    if (
+      this.session !== undefined &&
+      this.session.device.peerId === record.peerId &&
+      this.session.device.relayUrl === target.relayUrl &&
+      this.session.isReady
+    ) {
       return this.session;
     }
     if (this.session !== undefined) this.session.close("switching device");
     const session = await DeviceSession.connect({
       identity: await this.keystore.identity(),
-      device: targetFromStored(record),
+      device: target,
       botName: this.botName,
       ...(this.options.insecureDev === undefined ? {} : { insecureDev: this.options.insecureDev }),
       ...(this.options.relayFactory === undefined ? {} : { relayFactory: this.options.relayFactory }),
@@ -295,9 +304,12 @@ export class PhoneBridgeClient {
   async request(
     cmd: string,
     args: Record<string, unknown> = {},
-    options: RequestOptions & { device?: string } = {},
+    options: RequestOptions & { device?: string; relayUrl?: string } = {},
   ): Promise<unknown> {
-    const session = await this.connect(options.device);
+    const session = await this.connect(
+      options.device,
+      options.relayUrl === undefined ? {} : { relayUrl: options.relayUrl },
+    );
     return session.request(cmd, args, options);
   }
 
@@ -760,4 +772,11 @@ export { isPhoneBridgeError };
 function relayOverride<T extends { relay: string; relayPin?: string | undefined }>(offer: T, url: string | undefined): T {
   if (url === undefined || url.trim() === "" || url.trim() === offer.relay) return offer;
   return { ...offer, relay: url.trim(), relayPin: undefined };
+}
+
+/** Point a paired device at a relay override; the stored pin is only valid for the stored URL. */
+function targetWithRelayOverride(device: StoredDevice, url: string | undefined): DeviceTarget {
+  const override = url?.trim() ?? "";
+  if (override === "" || override === device.relayUrl) return targetFromStored(device);
+  return { ...targetFromStored(device), relayUrl: override, relayPin: undefined };
 }

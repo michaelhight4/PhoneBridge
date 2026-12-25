@@ -319,7 +319,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         return 0;
       }
       case "status":
-        return printResult(await client.request("status", {}, requestOptions(device, timeoutMs)), io);
+        return printResult(await client.request("status", {}, requestOptions(flags, device, timeoutMs)), io);
       case "screenshot": {
         const result = asRecord(
           await client.request(
@@ -335,7 +335,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 ? {}
                 : { max_width: numberFlag(flags, "--max-width") }),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
         );
         const data = typeof result["data_b64"] === "string" ? result["data_b64"] : "";
@@ -370,7 +370,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 : { max_depth: numberFlag(flags, "--max-depth") }),
               ...(flags.has("--visible-only") ? { visible_only: true } : {}),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -383,7 +383,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 ? {}
                 : { since: numberFlag(flags, "--since") }),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -391,13 +391,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         const node = stringFlag(flags, "--node");
         if (node !== undefined) {
           return printResult(
-            await client.request("tap", { node_id: node }, requestOptions(device, timeoutMs)),
+            await client.request("tap", { node_id: node }, requestOptions(flags, device, timeoutMs)),
             io,
           );
         }
         const [x, y] = positionalNumbers(parsed.positionals, 2, "tap <x> <y>");
         return printResult(
-          await client.request("tap", { x, y }, requestOptions(device, timeoutMs)),
+          await client.request("tap", { x, y }, requestOptions(flags, device, timeoutMs)),
           io,
         );
       }
@@ -413,7 +413,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
               y2,
               ...(numberFlag(flags, "--ms") === undefined ? {} : { ms: numberFlag(flags, "--ms") }),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -429,7 +429,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
               y,
               ...(numberFlag(flags, "--ms") === undefined ? {} : { ms: numberFlag(flags, "--ms") }),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -446,7 +446,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
           await client.request(
             "settings",
             { namespace, key, ...(value === undefined ? {} : { value }) },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -461,7 +461,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
               text,
               ...(stringFlag(flags, "--node") === undefined ? {} : { node_id: stringFlag(flags, "--node") }),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -470,7 +470,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         const key = parsed.positionals[0];
         if (key === undefined) throw new PhoneBridgeError("bad_input", "usage: phonebridge key <name>");
         return printResult(
-          await client.request("key", { key }, requestOptions(device, timeoutMs)),
+          await client.request("key", { key }, requestOptions(flags, device, timeoutMs)),
           io,
         );
       }
@@ -488,7 +488,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
               ...(pkg === undefined ? {} : { package: pkg }),
               ...(label === undefined ? {} : { label }),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -511,7 +511,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         }
         return printResult(
           await client.request("install_apk", args, {
-            ...requestOptions(device, timeoutMs),
+            ...requestOptions(flags, device, timeoutMs),
             timeoutMs: timeoutMs ?? 300_000,
           }),
           io,
@@ -529,7 +529,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
               command: commandText,
               ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
             },
-            requestOptions(device, timeoutMs),
+            requestOptions(flags, device, timeoutMs),
           ),
           io,
         );
@@ -549,7 +549,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 ? {}
                 : { data_b64: toBase64Url(fromBase64Loose(stringFlag(flags, "--data-b64") as string)) }),
             },
-            { ...requestOptions(device, timeoutMs), timeoutMs: timeoutMs ?? 60_000 },
+            { ...requestOptions(flags, device, timeoutMs), timeoutMs: timeoutMs ?? 60_000 },
           ),
           io,
         );
@@ -559,20 +559,20 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         const to = parsed.positionals[0];
         if (to === undefined) throw new PhoneBridgeError("bad_input", "usage: phonebridge relay-move <this|peer|url>");
         return printResult(
-          await client.request("relay_move", { to }, requestOptions(device, timeoutMs)),
+          await client.request("relay_move", { to }, requestOptions(flags, device, timeoutMs)),
           io,
         );
       }
       case "request-control":
       case "request_control":
         return printResult(
-          await client.request("request_control", {}, requestOptions(device, timeoutMs)),
+          await client.request("request_control", {}, requestOptions(flags, device, timeoutMs)),
           io,
         );
       case "release-control":
       case "release_control":
         return printResult(
-          await client.request("release_control", {}, requestOptions(device, timeoutMs)),
+          await client.request("release_control", {}, requestOptions(flags, device, timeoutMs)),
           io,
         );
       default:
@@ -585,12 +585,19 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   }
 }
 
-function requestOptions(device: string | undefined, timeoutMs: number | undefined): {
+function requestOptions(
+  flags: Map<string, string | true>,
+  device: string | undefined,
+  timeoutMs: number | undefined,
+): {
   device?: string;
+  relayUrl?: string;
   timeoutMs?: number;
 } {
+  const relayUrl = relayOverride(flags);
   return {
     ...(device === undefined ? {} : { device }),
+    ...(relayUrl === undefined ? {} : { relayUrl }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
 }

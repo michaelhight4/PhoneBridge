@@ -57,7 +57,7 @@ class MainWindow(
 
     private val statusBanner = JLabel("Starting…")
     private val remoteBanner = JLabel(" ")
-    private val botsPanel = JPanel()
+    private val botsPanel = ConnectedBotsLayout.listPanel()
     private val connectButton = JButton("Connect a bot")
     private val stopButton = JButton("Stop all bots")
 
@@ -211,9 +211,7 @@ class MainWindow(
 
         botsPanel.layout = BoxLayout(botsPanel, BoxLayout.Y_AXIS)
         botsPanel.isOpaque = false
-        val botsScroll = JScrollPane(botsPanel)
-        botsScroll.border = BorderFactory.createTitledBorder("Connected bots")
-        botsScroll.preferredSize = Dimension(100, 220)
+        val botsScroll = ConnectedBotsLayout.scrollPane(botsPanel)
 
         val secondary = JPanel(FlowLayout(FlowLayout.LEFT, 8, 0))
         secondary.isOpaque = false
@@ -481,7 +479,7 @@ class MainWindow(
         val snapshot = bridge.snapshot()
         botsPanel.removeAll()
         if (live.isEmpty()) {
-            botsPanel.add(JLabel("No bots connected yet."))
+            botsPanel.add(ConnectedBotsLayout.emptyLabel())
         } else {
             for (bot in live) {
                 botsPanel.add(botRow(bot, snapshot.connectedBots.contains(bot.botId)))
@@ -530,7 +528,7 @@ class MainWindow(
         })
         row.add(label, BorderLayout.CENTER)
         row.add(buttons, BorderLayout.EAST)
-        return row
+        return ConnectedBotsLayout.constrainRow(row)
     }
 
     private fun reloadLog() {

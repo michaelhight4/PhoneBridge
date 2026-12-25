@@ -13,15 +13,13 @@ import java.util.concurrent.atomic.AtomicReference
 /** Pulls a public HTTPS origin out of cloudflared's log lines. */
 object CloudflaredUrlParser {
     private val TRY_CLOUDFLARE = Regex("""https://[a-z0-9-]+\.trycloudflare\.com""", RegexOption.IGNORE_CASE)
-    private val ANY_HTTPS = Regex("""https://[a-zA-Z0-9._:-]+""")
-
-    fun parseHttpsUrl(text: String): String? {
-        TRY_CLOUDFLARE.find(text)?.value?.let { return it.trimEnd('/') }
-        val generic = ANY_HTTPS.find(text)?.value?.trimEnd('/') ?: return null
-        val host = generic.removePrefix("https://").substringBefore('/').substringBefore(':').lowercase()
-        if (host == "127.0.0.1" || host == "localhost" || host.startsWith("127.")) return null
-        return generic
-    }
+    /**
+     * Returns the quick-tunnel URL in [text], or null. Only *.trycloudflare.com hosts count:
+     * cloudflared's startup disclaimer prints https://www.cloudflare.com/website-terms/ before the
+     * real tunnel URL, and that banner link must never become the relay address in an invite.
+     */
+    fun parseHttpsUrl(text: String): String? =
+        TRY_CLOUDFLARE.find(text)?.value?.trimEnd('/')?.lowercase()
 
     fun toWss(httpsUrl: String): String {
         val trimmed = httpsUrl.trim().trimEnd('/')

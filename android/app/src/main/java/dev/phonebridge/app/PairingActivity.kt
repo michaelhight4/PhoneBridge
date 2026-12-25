@@ -1,35 +1,37 @@
 package dev.phonebridge.app
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.phonebridge.core.pairing.PairingInvite
 import dev.phonebridge.ui.PairingController
 
 /**
- * Shows one live pairing offer: QR code (the `phonebridge://pair?...` link, ZXing), the short code,
- * Share link, Export `.pbpair` (system share sheet), Regenerate, and the countdown to the ten-minute
- * expiry.
- *
- * The offer itself lives in the foreground service, so rotating the screen does not burn the code and
- * closing the screen does not silently mint another one.
+ * One-step Connect a bot screen: QR plus Copy invite. Short code and invite file live under
+ * More options. If PhoneBridge is stopped, this screen starts it instead of closing.
  */
 class PairingActivity : Activity() {
 
     private var controller: PairingController? = null
     private var current: PairingController.View? = null
+    private var waitAttempts = 0
 
     private lateinit var qr: ImageView
     private lateinit var code: TextView
     private lateinit var countdown: TextView
-    private lateinit var relay: TextView
-    private lateinit var shareLink: Button
+    private lateinit var copyInvite: Button
     private lateinit var exportFile: Button
+    private lateinit var morePanel: LinearLayout
 
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -38,26 +40,65 @@ class PairingActivity : Activity() {
             handler.postDelayed(this, 1_000L)
         }
     }
+    private val waitForBridge = object : Runnable {
+        override fun run() {
+            if (bindController()) {
+                beginOffer()
+            } else if (waitAttempts++ < 25) {
+                handler.postDelayed(this, 200L)
+            } else {
+                Toast.makeText(this@PairingActivity, R.string.pairing_not_running, Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_pairing)
 
-        val pairing = BridgeHub.controller()?.pairingController
-        if (pairing == null) {
-            Toast.makeText(this, R.string.pairing_not_running, Toast.LENGTH_LONG).show()
-            finish()
-            return
-        }
-        controller = pairing
-
         qr = findViewById(R.id.pairing_qr)
         code = findViewById(R.id.pairing_code)
         countdown = findViewById(R.id.pairing_countdown)
-        relay = findViewById(R.id.pairing_relay)
-        shareLink = findViewById(R.id.pairing_share_link)
+        copyInvite = findViewById(R.id.pairing_copy_invite)
         exportFile = findViewById(R.id.pairing_export_file)
+        morePanel = findViewById(R.id.pairing_more_panel)
 
+        copyInvite.setOnClickListener { copyInvite() }
+        exportFile.setOnClickListener { sharePairingFile() }
+        findViewById<Button>(R.id.pairing_more).setOnClickListener {
+            morePanel.visibility = if (morePanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        findViewById<Button>(R.id.pairing_regenerate).setOnClickListener {
+            current = runCatching { controller?.regenerate() }.getOrNull()
+            if (current == null) {
+                Toast.makeText(this, R.string.pairing_not_running, Toast.LENGTH_LONG).show()
+            } else {
+                render(current)
+            }
+        }
+
+        if (!BridgeHub.isRunning) {
+            BridgeService.start(this)
+            Toast.makeText(this, R.string.pairing_starting, Toast.LENGTH_SHORT).show()
+        }
+        handler.post(waitForBridge)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        handler.removeCallbacks(waitForBridge)
+        super.onDestroy()
+    }
+
+    private fun bindController(): Boolean {
+        val pairing = BridgeHub.controller()?.pairingController ?: return false
+        controller = pairing
+        return true
+    }
+
+    private fun beginOffer() {
+        val pairing = controller ?: return
         current = pairing.current() ?: runCatching { pairing.generate() }.getOrNull()
         if (current == null) {
             Toast.makeText(this, R.string.pairing_not_running, Toast.LENGTH_LONG).show()
@@ -65,36 +106,18 @@ class PairingActivity : Activity() {
             return
         }
         render(current)
-
-        shareLink.setOnClickListener { shareLink() }
-        exportFile.setOnClickListener { sharePairingFile() }
-        findViewById<Button>(R.id.pairing_regenerate).setOnClickListener {
-            current = runCatching { controller?.regenerate() }.getOrNull()
-            if (current == null) {
-                Toast.makeText(this, R.string.pairing_not_running, Toast.LENGTH_LONG).show()
-                finish()
-            } else {
-                render(current)
-            }
-        }
         handler.postDelayed(ticker, 1_000L)
-    }
-
-    override fun onDestroy() {
-        handler.removeCallbacks(ticker)
-        super.onDestroy()
     }
 
     private fun render(view: PairingController.View?) {
         if (view == null) return
         current = view
         code.text = view.offer.code
-        relay.text = getString(R.string.pairing_relay_format, view.offer.relay)
 
         if (view.expired) {
             qr.alpha = 0.15f
             countdown.setText(R.string.pairing_expired)
-            shareLink.isEnabled = false
+            copyInvite.isEnabled = false
             exportFile.isEnabled = false
         } else {
             qr.alpha = 1f
@@ -102,22 +125,19 @@ class PairingActivity : Activity() {
             val minutes = view.secondsRemaining / 60
             val seconds = view.secondsRemaining % 60
             countdown.text = getString(R.string.pairing_countdown_format, minutes, seconds)
-            shareLink.isEnabled = true
+            copyInvite.isEnabled = true
             exportFile.isEnabled = true
         }
     }
 
-    private fun shareLink() {
+    private fun copyInvite() {
         val view = current ?: return
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.pairing_share_title))
-            putExtra(Intent.EXTRA_TEXT, view.link)
-        }
-        startActivity(Intent.createChooser(send, getString(R.string.pairing_share_link)))
+        val invite = PairingInvite.message(view.link)
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("PhoneBridge invite", invite))
+        Toast.makeText(this, R.string.pairing_invite_copied, Toast.LENGTH_LONG).show()
     }
 
-    /** Puts the .pbpair file in the system share sheet (chat, email, Drive, Files, ...). */
     private fun sharePairingFile() {
         val view = current ?: return
         if (view.expired) return
@@ -130,7 +150,7 @@ class PairingActivity : Activity() {
                 type = "application/json"
                 putExtra(Intent.EXTRA_SUBJECT, getString(R.string.pairing_share_title))
                 putExtra(Intent.EXTRA_STREAM, uri)
-                clipData = android.content.ClipData.newRawUri("pairing file", uri)
+                clipData = ClipData.newRawUri("invite file", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(Intent.createChooser(send, getString(R.string.pairing_export_file)))

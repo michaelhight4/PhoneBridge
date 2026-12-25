@@ -61,6 +61,8 @@ export {
   parseOfferJson,
   encodePairingLink,
   encodePairingFile,
+  extractPairingLink,
+  pairingInviteMessage,
   normalizeRelayUrl,
   OFFER_TTL_MS,
   type PairingOffer,

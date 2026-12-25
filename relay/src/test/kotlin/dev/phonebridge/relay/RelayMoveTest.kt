@@ -65,6 +65,9 @@ class RelayMoveTest {
 
             device.sendRoute(bot.peerId, "CCCC", id = "after-move-2")
             assertEquals("after-move-2", assertNotNull(atBot.await()).id)
+            TestSupport.waitUntil(5_000, "relay B to count both envelopes after the move") {
+                relayB.stats().envelopesRouted >= 2L
+            }
             assertEquals(2L, relayB.stats().envelopesRouted)
 
             // The raw peer followed manually: its token is accepted once, then rejected as used.

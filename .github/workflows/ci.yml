@@ -28,8 +28,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
       - name: Run JVM tests
-        run: ./gradlew :core:test :relay:test :android:executor-core:test :android:ui-core:test :e2e:test --stacktrace
+        run: ./gradlew :core:test :relay:test :desktop:test :android:executor-core:test :android:ui-core:test :e2e:test --stacktrace
 
   android-assemble:
     name: Android assembleDebug
@@ -47,16 +50,38 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
-
+      # ubuntu-latest already ships an Android SDK. android-actions/setup-android@v3 still asks
+      # sdkmanager for the removed "tools" package, which fails with "Failed to find package 'tools'".
       - name: Install Android SDK components
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+        run: |
+          SDKMANAGER=""
+          for candidate in \
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "$ANDROID_HOME/cmdline-tools/bin/sdkmanager" \
+            "$(command -v sdkmanager || true)"; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found on the runner"
+            ls -la "$ANDROID_HOME" || true
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Assemble debug APK
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: ./gradlew :android:app:assembleDebug --stacktrace
 
   mcp:

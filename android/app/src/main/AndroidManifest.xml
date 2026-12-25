@@ -50,6 +50,16 @@
             android:label="@string/pairing_title" />
 
         <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_title" />
+
+        <activity
+            android:name=".DiagnosticsActivity"
+            android:exported="false"
+            android:label="@string/settings_diagnostics" />
+
+        <activity
             android:name=".ApprovalActivity"
             android:exported="false"
             android:excludeFromRecents="true"

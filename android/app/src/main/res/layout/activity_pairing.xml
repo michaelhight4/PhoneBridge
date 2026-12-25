@@ -2,6 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#F7F8FA"
     android:fillViewport="true">
 
     <LinearLayout
@@ -22,7 +23,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/pairing_hint"
-            android:textSize="14sp" />
+            android:textSize="15sp" />
 
         <ImageView
             android:id="@+id/pairing_qr"
@@ -34,13 +35,13 @@
             android:contentDescription="@string/pairing_qr_description" />
 
         <TextView
-            android:id="@+id/pairing_code"
+            android:id="@+id/pairing_waiting"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:fontFamily="monospace"
+            android:layout_marginTop="12dp"
             android:gravity="center_horizontal"
-            android:textSize="34sp"
+            android:text="@string/pairing_waiting"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView
@@ -51,40 +52,52 @@
             android:gravity="center_horizontal"
             android:textSize="15sp" />
 
-        <TextView
-            android:id="@+id/pairing_relay"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center_horizontal"
-            android:textSize="12sp" />
-
         <Button
-            android:id="@+id/pairing_share_link"
+            android:id="@+id/pairing_copy_invite"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="@string/pairing_share_link" />
+            android:text="@string/pairing_copy_invite"
+            android:textSize="16sp"
+            android:textStyle="bold" />
 
         <Button
-            android:id="@+id/pairing_export_file"
+            android:id="@+id/pairing_more"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="@string/pairing_export_file" />
+            android:text="@string/pairing_more" />
 
-        <Button
-            android:id="@+id/pairing_regenerate"
+        <LinearLayout
+            android:id="@+id/pairing_more_panel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="@string/pairing_regenerate" />
+            android:orientation="vertical"
+            android:visibility="gone">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="@string/pairing_footer"
-            android:textSize="13sp" />
+            <TextView
+                android:id="@+id/pairing_code"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:gravity="center_horizontal"
+                android:textSize="28sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/pairing_export_file"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/pairing_export_file" />
+
+            <Button
+                android:id="@+id/pairing_regenerate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/pairing_regenerate" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

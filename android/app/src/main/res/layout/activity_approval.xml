@@ -2,6 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#FFFFFF"
     android:fillViewport="true">
 
     <LinearLayout
@@ -11,18 +12,10 @@
         android:padding="24dp">
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/approval_title"
-            android:textSize="26sp"
-            android:textStyle="bold" />
-
-        <TextView
             android:id="@+id/approval_name"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:textSize="22sp"
+            android:textSize="24sp"
             android:textStyle="bold" />
 
         <TextView
@@ -30,21 +23,14 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:fontFamily="monospace"
-            android:textSize="18sp" />
-
-        <TextView
-            android:id="@+id/approval_requested"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:textSize="15sp" />
+            android:textColor="#666666"
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/approval_countdown"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="8dp"
             android:textSize="14sp" />
 
         <TextView
@@ -80,19 +66,13 @@
                 android:text="@string/level_full" />
         </RadioGroup>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/approval_level_hint"
-            android:textSize="13sp" />
-
         <Button
             android:id="@+id/approval_allow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="@string/action_allow" />
+            android:text="@string/action_allow"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/approval_deny"
@@ -100,5 +80,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/action_deny" />
+
+        <TextView
+            android:id="@+id/approval_requested"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="#666666"
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

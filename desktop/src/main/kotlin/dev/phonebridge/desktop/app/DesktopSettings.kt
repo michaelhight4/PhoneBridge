@@ -27,6 +27,12 @@ data class DesktopSettings(
     /** Pinned certificate fingerprint (base64url) for a self-signed relay. */
     @SerialName("tls_pin")
     val tlsPin: String? = null,
+    /** Start a public cloudflared tunnel so cloud bots can reach this PC after a reboot. */
+    @SerialName("remote_access")
+    val remoteAccess: Boolean = true,
+    /** Launch PhoneBridge at Windows login so the tunnel comes back after a reboot. */
+    @SerialName("start_with_windows")
+    val startWithWindows: Boolean = true,
 )
 
 @Serializable

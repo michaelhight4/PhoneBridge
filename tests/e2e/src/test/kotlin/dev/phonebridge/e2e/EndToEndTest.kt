@@ -288,6 +288,9 @@ class EndToEndTest {
         val bob = bot("Bob")
         pairAndOpen(phone, alice, phone.newOffer(), requested = PermissionLevel.CONTROL)
         pairAndOpen(phone, bob, phone.newOffer(), requested = PermissionLevel.CONTROL)
+        // openSession() returns when the bot finishes Noise XX; the phone registers the live
+        // session a moment later. Kick everyone only after both bots are actually live.
+        awaitLive(phone, alice.identity.peerId, bob.identity.peerId)
         assertTrue(alice.request(CommandType.REQUEST_CONTROL, RequestControlArgs).ok)
 
         val kicked = phone.kickEveryone()
@@ -464,6 +467,15 @@ class EndToEndTest {
         assertEquals(granted ?: requested, result.grantedLevel)
         assertEquals(phone.identity.peerId, result.deviceId)
         bot.openSession()
+    }
+
+    private fun awaitLive(phone: FakePhone, vararg botIds: String, timeoutMs: Long = 5_000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (botIds.all { it in phone.liveBots() }) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("bots not live yet: wanted ${botIds.toList()}, had ${phone.liveBots()}")
     }
 
     private inline fun <reified T : CommandResult> result(response: dev.phonebridge.core.model.AppResponse, type: CommandType): T {

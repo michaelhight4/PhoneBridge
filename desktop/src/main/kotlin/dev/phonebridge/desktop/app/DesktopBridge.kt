@@ -10,6 +10,7 @@ import dev.phonebridge.core.model.RelayEnvelope
 import dev.phonebridge.core.pairing.BotRegistry
 import dev.phonebridge.core.pairing.JsonFileBotRegistry
 import dev.phonebridge.core.pairing.PairingManager
+import dev.phonebridge.core.pairing.PairingInvite
 import dev.phonebridge.core.pairing.PairingLinks
 import dev.phonebridge.core.pairing.PendingApproval
 import dev.phonebridge.core.util.PbJson
@@ -63,10 +64,12 @@ class DesktopBridge(
         log = log,
     )
     val heart: HeartControl = heartImpl
+    val tunnel: CloudflaredTunnel = CloudflaredTunnel(log = log)
     val heartController: HeartController = HeartController(
         store = DesktopSettingsStore(DesktopPaths.settingsFile(directory)),
         heart = heartImpl,
         log = activity,
+        remoteAccess = tunnel,
     )
 
     val executor: DesktopExecutor = DesktopExecutor(
@@ -84,12 +87,18 @@ class DesktopBridge(
         activity = activity,
         executor = { bot, request -> executor.handle(bot, request) { event -> emitTo(bot.botId, event) } },
         send = { to, payload -> heartImpl.sendRoute(to, payload) },
-        onPairing = { pending -> log("pairing request from ${pending.botName} (${pending.botFingerprint})") },
+        onPairing = { pending ->
+            log("pairing request from ${pending.botName} (${pending.botFingerprint})")
+            pairingListener?.invoke(pending)
+        },
         onChange = { refreshSnapshot() },
     )
 
     @Volatile
     private var snapshotListener: ((DesktopSnapshot) -> Unit)? = null
+
+    @Volatile
+    private var pairingListener: ((PendingApproval) -> Unit)? = null
 
     @Volatile
     private var heartbeat: Thread? = null
@@ -106,6 +115,10 @@ class DesktopBridge(
     fun setSnapshotListener(listener: (DesktopSnapshot) -> Unit) {
         snapshotListener = listener
         listener(state.snapshot())
+    }
+
+    fun setPairingListener(listener: (PendingApproval) -> Unit) {
+        pairingListener = listener
     }
 
     fun snapshot(): DesktopSnapshot = state.snapshot()
@@ -125,6 +138,7 @@ class DesktopBridge(
             HeartHost.THIS_PC -> {
                 val url = heartController.offerUrl()
                 log("heart on this PC: ${url ?: "not running"}")
+                startRemoteAccess()
             }
 
             HeartHost.CUSTOM_URL -> {
@@ -144,6 +158,7 @@ class DesktopBridge(
         heartbeat?.interrupt()
         heartbeat = null
         sessions.closeAll()
+        tunnel.stop()
         heartImpl.close()
     }
 
@@ -151,6 +166,11 @@ class DesktopBridge(
 
     /** Creates an offer, publishes it under its short code and returns it (null when no relay is up). */
     fun createOffer(): PairingOffer? {
+        startRemoteAccess()
+        val settings = heartController.settings()
+        if (settings.host == HeartHost.THIS_PC && settings.remoteAccess) {
+            tunnel.awaitPublicUrl(TUNNEL_WAIT_MS)
+        }
         val relayUrl = heartController.offerUrl()
         if (relayUrl == null) {
             log("pairing needs a relay; the heart is not running and no relay URL is set")
@@ -182,6 +202,17 @@ class DesktopBridge(
     fun liveOffers(): List<PairingOffer> = pairing.liveOffers()
 
     fun pairingLink(offer: PairingOffer): String = PairingLinks.link(offer)
+
+    fun inviteMessage(offer: PairingOffer): String = PairingInvite.message(pairingLink(offer))
+
+    fun remoteStatus(): RemoteAccessStatus = heartController.remoteStatus()
+
+    fun setRemoteAccess(enabled: Boolean, startWithWindows: Boolean = settings().startWithWindows) {
+        heartController.saveRemoteAccess(enabled, startWithWindows)
+        WindowsAutostart.apply(enabled && startWithWindows)
+        if (enabled) startRemoteAccess() else tunnel.disable()
+        refreshSnapshot()
+    }
 
     fun pairingFileText(offer: PairingOffer): String = PairingLinks.fileContents(offer)
 
@@ -284,6 +315,7 @@ class DesktopBridge(
         if (result is RelayResult.Ok) {
             result.url?.let { sessions.broadcastRelayMoved(it) }
             log("heart moved to this PC: ${result.url}")
+            startRemoteAccess()
         }
         refreshSnapshot()
         return result
@@ -292,6 +324,7 @@ class DesktopBridge(
     fun setCustomRelay(url: String?, tlsPin: String?): RelayResult {
         val result = heartController.setCustomRelay(url, tlsPin)
         if (result is RelayResult.Error) log("relay: ${result.message}")
+        if (result is RelayResult.Ok) tunnel.disable()
         refreshSnapshot()
         return result
     }
@@ -299,6 +332,17 @@ class DesktopBridge(
     fun relayStatusText(): String = heartController.statusText()
 
     // ------------------------------------------------------------------ internals
+
+    private fun startRemoteAccess() {
+        val settings = heartController.settings()
+        WindowsAutostart.apply(settings.startWithWindows && settings.remoteAccess)
+        if (settings.host != HeartHost.THIS_PC || !settings.remoteAccess) {
+            tunnel.disable()
+            return
+        }
+        val local = heartImpl.localHttpsUrl() ?: return
+        tunnel.start(local)
+    }
 
     private fun syncPeersToRelay() {
         heartImpl.syncPeers(deviceName(), registry.list())
@@ -380,6 +424,7 @@ class DesktopBridge(
     companion object {
         const val ACTOR = "device"
         private const val TICK_MS = 2_000L
+        private const val TUNNEL_WAIT_MS = 12_000L
 
         /** A random base64url secret, for tests and for first-run setup. */
         fun freshSecret(): String = dev.phonebridge.core.util.B64Url.encode(Primitives.randomBytes(32))

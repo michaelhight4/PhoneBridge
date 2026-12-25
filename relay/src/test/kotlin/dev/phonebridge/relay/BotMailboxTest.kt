@@ -271,12 +271,14 @@ class BotMailboxTest {
         val errors = TestSupport.Collector<RelayClientError>()
         val acks = TestSupport.Collector<RelayEnvelope>()
         try {
-            val deviceClient = start(rateRelay, device, rateClients)
+            val deviceEvents = TestSupport.Collector<RelayEnvelope>()
+            val deviceClient = start(rateRelay, device, rateClients).apply { onMessage = { deviceEvents.add(it) } }
             val sender = start(rateRelay, alice, rateClients).apply {
                 onError = { errors.add(it) }
                 onMessage = { acks.add(it) }
             }
             deviceClient.peersSync("Test PC", listOf(entry(alice), entry(bob)))
+            assertNotNull(deviceEvents.awaitWhere { it.type == RelayType.PEERS_SYNCED })
 
             // The bucket holds two tokens; the third send must be refused.
             sender.msgSend(message("m-1", alice, bob))

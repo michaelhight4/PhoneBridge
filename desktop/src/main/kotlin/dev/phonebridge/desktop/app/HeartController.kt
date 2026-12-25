@@ -45,6 +45,7 @@ class HeartController(
     private val log: ActivityLog,
     private val actorId: String = ACTOR,
     private val actorName: String = ACTOR,
+    private val remoteAccess: RemoteAccess = RemoteAccess.NONE,
 ) {
     private var cached: DesktopSettings = store.load()
     private var heartUrl: String? = null
@@ -53,7 +54,10 @@ class HeartController(
 
     /** Relay URL a new pairing offer should advertise; starts the embedded relay when this PC hosts. */
     fun offerUrl(): String? = when (cached.host) {
-        HeartHost.THIS_PC -> startHeartIfNeeded()
+        HeartHost.THIS_PC -> {
+            val lan = startHeartIfNeeded()
+            remoteAccess.publicWssUrl() ?: lan
+        }
         HeartHost.CUSTOM_URL -> cached.url
     }
 
@@ -61,10 +65,30 @@ class HeartController(
     fun offerPin(): String? = when (cached.host) {
         HeartHost.THIS_PC -> {
             startHeartIfNeeded()
-            heart.currentPin()
+            // A public tunnel presents a real certificate; pinning the local self-signed cert would
+            // make every cloud bot fail the TLS check.
+            if (remoteAccess.offerUsesPublicCertificate()) null else heart.currentPin()
         }
 
         HeartHost.CUSTOM_URL -> cached.tlsPin
+    }
+
+    fun remoteStatus(): RemoteAccessStatus = when (cached.host) {
+        HeartHost.CUSTOM_URL -> RemoteAccessStatus(
+            RemoteAccessKind.NOT_APPLICABLE,
+            detail = "This PC is using another connection.",
+        )
+        HeartHost.THIS_PC -> if (!cached.remoteAccess) {
+            RemoteAccessStatus(RemoteAccessKind.DISABLED, detail = "Remote access is turned off.")
+        } else {
+            remoteAccess.status()
+        }
+    }
+
+    fun saveRemoteAccess(enabled: Boolean, startWithWindows: Boolean = cached.startWithWindows): DesktopSettings {
+        cached = cached.copy(remoteAccess = enabled, startWithWindows = startWithWindows)
+        store.save(cached)
+        return cached
     }
 
     /** "Move heart here" and `relay_move {to:"this"}`. */
@@ -75,7 +99,7 @@ class HeartController(
             return RelayResult.Error(e.message ?: "could not start the relay on this PC")
         }
         heartUrl = url
-        cached = DesktopSettings(host = HeartHost.THIS_PC)
+        cached = cached.copy(host = HeartHost.THIS_PC, url = null, tlsPin = null)
         store.save(cached)
         log.record(
             ActivityEntryFactory.make(actorId, actorName, "relay_move", true, detail = "Heart now beats on this PC ($url)"),
@@ -92,7 +116,7 @@ class HeartController(
         if (!heart.useRelay(cleanUrl, pin)) return RelayResult.Error("could not connect to $cleanUrl")
         heart.stopHere()
         heartUrl = null
-        cached = DesktopSettings(host = HeartHost.CUSTOM_URL, url = cleanUrl, tlsPin = pin)
+        cached = cached.copy(host = HeartHost.CUSTOM_URL, url = cleanUrl, tlsPin = pin)
         store.save(cached)
         log.record(ActivityEntryFactory.make(actorId, actorName, "relay_host", true, detail = "Heart moved to $cleanUrl"))
         return RelayResult.Ok(cached, cleanUrl)

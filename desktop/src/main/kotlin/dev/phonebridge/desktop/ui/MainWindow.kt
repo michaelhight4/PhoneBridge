@@ -9,6 +9,7 @@ import dev.phonebridge.desktop.app.HeartHost
 import dev.phonebridge.desktop.app.RelayResult
 import dev.phonebridge.desktop.state.DesktopSnapshot
 import java.awt.BorderLayout
+import java.awt.CardLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
@@ -19,15 +20,13 @@ import java.awt.Insets
 import java.awt.event.KeyEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.nio.file.Path
 import javax.swing.BorderFactory
 import javax.swing.Box
 import javax.swing.BoxLayout
 import javax.swing.ImageIcon
 import javax.swing.JButton
-import javax.swing.JComboBox
+import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JFileChooser
 import javax.swing.JFrame
@@ -37,63 +36,50 @@ import javax.swing.JPanel
 import javax.swing.JPasswordField
 import javax.swing.JRadioButton
 import javax.swing.JScrollPane
-import javax.swing.JTabbedPane
-import javax.swing.JTable
 import javax.swing.JTextArea
 import javax.swing.JTextField
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.Timer
-import javax.swing.table.DefaultTableModel
 import javax.swing.filechooser.FileNameExtensionFilter
-import java.nio.file.Path
 
 /**
- * The main window: status, pairing (QR, short code, link and `.pbpair` file), the Bluetooth-style bot
- * list, the activity log and the relay (heart) choice.
- *
- * Closing the window hides it to the tray; Esc does the same. Quitting is the tray's job.
+ * One home screen: status, Connect a bot, Stop all bots, and the connected bots. Activity and
+ * Settings are secondary pages. Pairing requests open [ApprovalDialog] instead of a buried table.
  */
 class MainWindow(
     private val bridge: DesktopBridge,
     private val onHide: () -> Unit,
 ) {
     private val frame = JFrame("PhoneBridge")
-    private val tabs = JTabbedPane()
-    private val statusLine = JLabel("Starting...")
-    private val deviceLine = JLabel()
-    private val relayLine = JLabel()
-    private val controllerLine = JLabel()
-    private val connectedLine = JLabel()
+    private val cards = CardLayout()
+    private val pages = JPanel(cards)
 
-    private val codeLabel = JLabel("No code")
+    private val statusBanner = JLabel("Starting…")
+    private val remoteBanner = JLabel(" ")
+    private val botsPanel = JPanel()
+    private val connectButton = JButton("Connect a bot")
+    private val stopButton = JButton("Stop all bots")
+
+    private val qrLabel = JLabel()
     private val countdownLabel = JLabel(" ")
     private val pairingMessage = JLabel(" ")
-    private val qrLabel = JLabel()
-    private val linkField = JTextField()
+    private val codeLabel = JLabel(" ")
+    private val morePanel = JPanel()
+    private val remoteLabel = JLabel(" ")
     private var currentOffer: PairingOffer? = null
 
-    private val pendingModel = DefaultTableModel(arrayOf("Bot", "Fingerprint", "Requests"), 0)
-    private val pendingTable = JTable(pendingModel)
-    private val levelCombo = JComboBox(arrayOf("view", "control", "full"))
-    private var pending: List<PendingApproval> = emptyList()
-
-    private val botsModel = DefaultTableModel(
-        arrayOf("Bot", "Fingerprint", "Level", "On", "Messaging", "Last seen"),
-        0,
-    )
-    private val botsTable = JTable(botsModel)
-    private var bots: List<BotRecord> = emptyList()
-
     private val logArea = JTextArea()
-    private val logFilter = JComboBox(arrayOf("All bots"))
-    private var logBotIds: List<String?> = listOf(null)
-
     private val relayThisPc = JRadioButton("This PC", true)
-    private val relayCustom = JRadioButton("Custom relay")
+    private val relayCustom = JRadioButton("Custom connection")
     private val relayUrlField = JTextField()
     private val relayPinField = JPasswordField()
     private val relayStatus = JLabel(" ")
+    private val remoteAccessBox = JCheckBox("Let bots connect from anywhere", true)
+    private val startWithWindowsBox = JCheckBox("Start PhoneBridge when Windows starts", true)
+
+    private val shownApprovals = mutableSetOf<String>()
+    private var approvalDialog: ApprovalDialog? = null
 
     private val timer = Timer(1_000) { tick() }
 
@@ -104,8 +90,8 @@ class MainWindow(
             override fun windowClosing(event: WindowEvent) = onHide()
         })
         frame.contentPane = buildContent()
-        frame.size = Dimension(880, 620)
-        frame.minimumSize = Dimension(720, 520)
+        frame.size = Dimension(760, 640)
+        frame.minimumSize = Dimension(640, 520)
         frame.setLocationRelativeTo(null)
         frame.rootPane.registerKeyboardAction(
             { onHide() },
@@ -113,15 +99,14 @@ class MainWindow(
             JComponent.WHEN_IN_FOCUSED_WINDOW,
         )
         timer.start()
-        refreshPanels()
+        refreshHome()
     }
 
     fun showWindow() {
         SwingUtilities.invokeLater {
             frame.isVisible = true
             frame.toFront()
-            refreshPanels()
-            if (pairingTabShowing()) ensureOffer()
+            refreshHome()
         }
     }
 
@@ -129,177 +114,186 @@ class MainWindow(
         SwingUtilities.invokeLater { frame.isVisible = false }
     }
 
-    /** Opens the window on a given tab: 0 status, 1 pairing, 2 bots, 3 activity, 4 relay. */
-    fun focusTab(index: Int) {
+    fun showHome() = showPage(HOME)
+
+    fun showConnect() {
         SwingUtilities.invokeLater {
-            if (index in 0 until tabs.tabCount) tabs.selectedIndex = index
-            frame.isVisible = true
-            frame.toFront()
-            if (pairingTabShowing()) ensureOffer()
+            showPage(CONNECT)
+            ensureOffer()
+        }
+    }
+
+    fun showActivity() = showPage(ACTIVITY)
+
+    fun showSettings() = showPage(SETTINGS)
+
+    /** Kept so the tray can still open a named page. 0 home, 1 connect, 2 unused, 3 activity. */
+    fun focusTab(index: Int) {
+        when (index) {
+            1 -> showConnect()
+            3 -> showActivity()
+            else -> {
+                showHome()
+                showWindow()
+            }
         }
     }
 
     fun dispose() {
         timer.stop()
-        SwingUtilities.invokeLater { frame.dispose() }
+        SwingUtilities.invokeLater {
+            approvalDialog?.dispose()
+            frame.dispose()
+        }
     }
 
-    // ------------------------------------------------------------------ layout
+    fun refreshSnapshot(snapshot: DesktopSnapshot) {
+        statusBanner.text = plainStatus(snapshot)
+        remoteBanner.text = bridge.remoteStatus().indicator
+        paintBanner(snapshot)
+        reloadBots()
+        maybeShowApproval()
+    }
+
+    fun onPairingRequest(pending: PendingApproval) {
+        SwingUtilities.invokeLater {
+            showWindow()
+            frame.toFront()
+            presentApproval(pending)
+        }
+    }
 
     private fun buildContent(): JComponent {
-        val root = JPanel(BorderLayout(0, 8))
-        root.border = BorderFactory.createEmptyBorder(10, 12, 10, 12)
-        root.add(header(), BorderLayout.NORTH)
+        pages.add(homePage(), HOME)
+        pages.add(connectPage(), CONNECT)
+        pages.add(activityPage(), ACTIVITY)
+        pages.add(settingsPage(), SETTINGS)
+        return pages
+    }
 
-        tabs.addTab("Status", statusTab())
-        tabs.addTab("Pair a bot", pairingTab())
-        tabs.addTab("Bots", botsTab())
-        tabs.addTab("Activity log", activityTab())
-        tabs.addTab("Relay", relayTab())
-        tabs.addChangeListener { if (pairingTabShowing()) ensureOffer() }
-        root.add(tabs, BorderLayout.CENTER)
+    private fun homePage(): JComponent {
+        val root = JPanel(BorderLayout(0, 12))
+        root.border = BorderFactory.createEmptyBorder(18, 20, 18, 20)
+        root.background = Color(0xF7, 0xF8, 0xFA)
+
+        statusBanner.font = statusBanner.font.deriveFont(Font.BOLD, 22f)
+        statusBanner.isOpaque = true
+        statusBanner.border = BorderFactory.createEmptyBorder(14, 16, 14, 16)
+        remoteBanner.font = remoteBanner.font.deriveFont(Font.PLAIN, 13f)
+        remoteBanner.border = BorderFactory.createEmptyBorder(6, 4, 0, 4)
+
+        val header = JPanel()
+        header.layout = BoxLayout(header, BoxLayout.Y_AXIS)
+        header.isOpaque = false
+        statusBanner.alignmentX = JComponent.LEFT_ALIGNMENT
+        remoteBanner.alignmentX = JComponent.LEFT_ALIGNMENT
+        header.add(statusBanner)
+        header.add(remoteBanner)
+
+        connectButton.font = connectButton.font.deriveFont(Font.BOLD, 16f)
+        connectButton.addActionListener { showConnect() }
+        stopButton.font = stopButton.font.deriveFont(Font.BOLD, 16f)
+        stopButton.background = Color(0xC6, 0x28, 0x28)
+        stopButton.foreground = Color.WHITE
+        stopButton.isOpaque = true
+        stopButton.addActionListener { stopAllBots() }
+
+        val actions = JPanel()
+        actions.layout = BoxLayout(actions, BoxLayout.Y_AXIS)
+        actions.isOpaque = false
+        connectButton.alignmentX = JComponent.LEFT_ALIGNMENT
+        stopButton.alignmentX = JComponent.LEFT_ALIGNMENT
+        connectButton.maximumSize = Dimension(Int.MAX_VALUE, 44)
+        stopButton.maximumSize = Dimension(Int.MAX_VALUE, 44)
+        actions.add(connectButton)
+        actions.add(Box.createVerticalStrut(8))
+        actions.add(stopButton)
+
+        botsPanel.layout = BoxLayout(botsPanel, BoxLayout.Y_AXIS)
+        botsPanel.isOpaque = false
+        val botsScroll = JScrollPane(botsPanel)
+        botsScroll.border = BorderFactory.createTitledBorder("Connected bots")
+        botsScroll.preferredSize = Dimension(100, 220)
+
+        val secondary = JPanel(FlowLayout(FlowLayout.LEFT, 8, 0))
+        secondary.isOpaque = false
+        secondary.add(JButton("Activity").apply { addActionListener { showActivity() } })
+        secondary.add(JButton("Settings").apply { addActionListener { showSettings() } })
+
+        val center = JPanel(BorderLayout(0, 12))
+        center.isOpaque = false
+        center.add(actions, BorderLayout.NORTH)
+        center.add(botsScroll, BorderLayout.CENTER)
+        center.add(secondary, BorderLayout.SOUTH)
+
+        root.add(header, BorderLayout.NORTH)
+        root.add(center, BorderLayout.CENTER)
         return root
     }
 
-    private fun header(): JComponent {
-        val panel = JPanel()
-        panel.layout = BoxLayout(panel, BoxLayout.Y_AXIS)
+    private fun connectPage(): JComponent = ConnectBotLayout.build(
+        ConnectBotLayout.Views(qrLabel, countdownLabel, pairingMessage, codeLabel, morePanel, remoteLabel),
+        ConnectBotLayout.Actions(
+            copyInvite = ::copyInvite,
+            saveFile = ::saveInviteFile,
+            newInvite = ::newOffer,
+            back = { showHome() },
+            toggleMore = { morePanel.isVisible = !morePanel.isVisible; morePanel.revalidate() },
+        ),
+    )
 
-        statusLine.font = statusLine.font.deriveFont(Font.BOLD, 20f)
-        controllerLine.font = controllerLine.font.deriveFont(Font.BOLD, 13f)
-        for (label in listOf(deviceLine, relayLine, connectedLine)) {
-            label.font = label.font.deriveFont(Font.PLAIN, 12f)
-            label.foreground = Color(0x44, 0x44, 0x44)
-        }
-        panel.add(statusLine)
-        panel.add(controllerLine)
-        panel.add(deviceLine)
-        panel.add(relayLine)
-        panel.add(connectedLine)
-        panel.add(Box.createVerticalStrut(4))
-        return panel
-    }
-
-    private fun statusTab(): JComponent {
-        val panel = JPanel()
-        panel.layout = BoxLayout(panel, BoxLayout.Y_AXIS)
-        panel.border = BorderFactory.createEmptyBorder(12, 12, 12, 12)
-
-        val device = JLabel("Device: ${bridge.deviceName()}")
-        device.font = device.font.deriveFont(Font.PLAIN, 14f)
-        val fingerprint = JLabel("Fingerprint: ${bridge.fingerprint()}")
-        fingerprint.font = fingerprint.font.deriveFont(Font.PLAIN, 14f)
-        val hint = JLabel(
-            "<html>Pair a bot from the <b>Pair a bot</b> tab. Only paired bots can see or control this PC,<br>" +
-                "each at its own permission level. The indicator above always names the bot in control.</html>",
-        )
-        hint.font = hint.font.deriveFont(Font.PLAIN, 12f)
-
-        val buttons = JPanel(FlowLayout(FlowLayout.LEFT, 8, 8))
-        buttons.add(JButton("Move heart here").apply { addActionListener { moveHeartHere() } })
-        buttons.add(JButton("Kick everyone").apply { addActionListener { kickEveryone() } })
-        buttons.add(
-            JButton("Show connected bots").apply {
-                addActionListener { JOptionPane.showMessageDialog(frame, connectedSummary(), "Connected bots", JOptionPane.INFORMATION_MESSAGE) }
-            },
-        )
-
-        panel.add(device)
-        panel.add(Box.createVerticalStrut(4))
-        panel.add(fingerprint)
-        panel.add(Box.createVerticalStrut(12))
-        panel.add(hint)
-        panel.add(Box.createVerticalStrut(8))
-        panel.add(buttons)
-        return panel
-    }
-
-    private fun pairingTab(): JComponent {
-        pendingTable.selectionModel.addListSelectionListener {
-            if (!it.valueIsAdjusting) syncPendingLevel()
-        }
-        return PairingTabLayout.build(
-            codeLabel = codeLabel,
-            countdownLabel = countdownLabel,
-            pairingMessage = pairingMessage,
-            qrLabel = qrLabel,
-            linkField = linkField,
-            pendingTable = pendingTable,
-            levelCombo = levelCombo,
-            actions = PairingTabLayout.Actions(
-                newCode = ::newOffer,
-                copyLink = ::copyLink,
-                saveFile = ::savePairingFile,
-                cancelCode = ::cancelOffer,
-                allow = ::approveSelected,
-                deny = ::denySelected,
-            ),
-        )
-    }
-
-    /** Opening the pairing tab always shows a live code, so "No code" is never a dead end. */
-    private fun ensureOffer() {
-        if (currentOffer == null) newOffer()
-    }
-
-    private fun pairingTabShowing(): Boolean = frame.isVisible && tabs.selectedIndex == PAIRING_TAB
-
-    private fun botsTab(): JComponent {
-        val panel = JPanel(BorderLayout(8, 8))
-        panel.border = BorderFactory.createEmptyBorder(12, 12, 12, 12)
-        botsTable.fillsViewportHeight = true
-        panel.add(JScrollPane(botsTable), BorderLayout.CENTER)
-
-        val buttons = JPanel(FlowLayout(FlowLayout.LEFT, 6, 6))
-        buttons.add(JButton("Turn on / off").apply { addActionListener { toggleSelectedBot() } })
-        buttons.add(JButton("Toggle messaging").apply { addActionListener { toggleMessaging() } })
-        buttons.add(JButton("Change level").apply { addActionListener { changeSelectedLevel() } })
-        buttons.add(JButton("Unpair").apply { addActionListener { unpairSelected() } })
-        buttons.add(JButton("Kick everyone").apply { addActionListener { kickEveryone() } })
-        panel.add(buttons, BorderLayout.SOUTH)
-        return panel
-    }
-
-    private fun activityTab(): JComponent {
+    private fun activityPage(): JComponent {
         val panel = JPanel(BorderLayout(8, 8))
         panel.border = BorderFactory.createEmptyBorder(12, 12, 12, 12)
         logArea.isEditable = false
         logArea.font = Font(Font.MONOSPACED, Font.PLAIN, 12)
+        panel.add(JLabel("Activity").apply { font = font.deriveFont(Font.BOLD, 20f) }, BorderLayout.NORTH)
         panel.add(JScrollPane(logArea), BorderLayout.CENTER)
-
         val controls = JPanel(FlowLayout(FlowLayout.LEFT, 6, 6))
-        controls.add(JLabel("Bot"))
-        controls.add(logFilter)
+        controls.add(JButton("Back").apply { addActionListener { showHome() } })
         controls.add(JButton("Refresh").apply { addActionListener { reloadLog() } })
         controls.add(JButton("Clear").apply { addActionListener { clearLog() } })
-        logFilter.addActionListener { reloadLog() }
         panel.add(controls, BorderLayout.SOUTH)
         return panel
     }
 
-    private fun relayTab(): JComponent {
+    private fun settingsPage(): JComponent {
         val panel = JPanel(GridBagLayout())
-        panel.border = BorderFactory.createEmptyBorder(12, 12, 12, 12)
+        panel.border = BorderFactory.createEmptyBorder(16, 16, 16, 16)
         val constraints = GridBagConstraints()
         constraints.insets = Insets(4, 4, 4, 4)
         constraints.anchor = GridBagConstraints.WEST
         constraints.gridx = 0
         constraints.gridy = 0
+        constraints.gridwidth = 2
 
+        val title = JLabel("Settings")
+        title.font = title.font.deriveFont(Font.BOLD, 20f)
+        panel.add(title, constraints)
+        constraints.gridy++
+        panel.add(remoteAccessBox, constraints)
+        constraints.gridy++
+        panel.add(startWithWindowsBox, constraints)
+        constraints.gridy++
+        panel.add(
+            JButton("Save remote access").apply { addActionListener { saveRemoteAccess() } },
+            constraints,
+        )
+        constraints.gridy++
+        panel.add(JLabel("Advanced connection"), constraints)
+        constraints.gridy++
         val hostGroup = javax.swing.ButtonGroup()
         hostGroup.add(relayThisPc)
         hostGroup.add(relayCustom)
         val hostPanel = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0))
-        hostPanel.add(JLabel("Heart runs on:"))
         hostPanel.add(relayThisPc)
         hostPanel.add(relayCustom)
-        relayUrlField.columns = 32
-        relayPinField.columns = 32
-
         panel.add(hostPanel, constraints)
         constraints.gridy++
+        relayUrlField.columns = 32
+        relayPinField.columns = 32
         val urlRow = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0))
-        urlRow.add(JLabel("Relay URL"))
+        urlRow.add(JLabel("Connection URL"))
         urlRow.add(relayUrlField)
         panel.add(urlRow, constraints)
         constraints.gridy++
@@ -310,19 +304,17 @@ class MainWindow(
         constraints.gridy++
         val buttons = JPanel(FlowLayout(FlowLayout.LEFT, 6, 6))
         buttons.add(JButton("Apply").apply { addActionListener { applyRelaySettings() } })
-        buttons.add(JButton("Move heart here").apply { addActionListener { moveHeartHere() } })
+        buttons.add(JButton("Use this device for connections").apply { addActionListener { moveHeartHere() } })
+        buttons.add(JButton("Back").apply { addActionListener { showHome() } })
         panel.add(buttons, constraints)
         constraints.gridy++
         panel.add(relayStatus, constraints)
         constraints.gridy++
-        val hint = JLabel(
-            "<html>\"This PC\" starts the embedded relay on this machine and shows its certificate pin in<br>" +
-                "new pairing codes. A custom relay must be <b>wss://</b> (plain ws:// only on this PC).</html>",
-        )
-        hint.font = hint.font.deriveFont(Font.PLAIN, 12f)
-        panel.add(hint, constraints)
+        panel.add(JLabel("Device ID check: ${bridge.fingerprint()}"), constraints)
 
         val settings = bridge.settings()
+        remoteAccessBox.isSelected = settings.remoteAccess
+        startWithWindowsBox.isSelected = settings.startWithWindows
         if (settings.host == HeartHost.CUSTOM_URL) {
             relayCustom.isSelected = true
             relayUrlField.text = settings.url.orEmpty()
@@ -331,46 +323,50 @@ class MainWindow(
         return panel
     }
 
-    // ------------------------------------------------------------------ actions
+    private fun showPage(name: String) {
+        SwingUtilities.invokeLater {
+            cards.show(pages, name)
+            frame.isVisible = true
+            frame.toFront()
+            if (name == ACTIVITY) reloadLog()
+            if (name == CONNECT) ensureOffer()
+            refreshHome()
+        }
+    }
+
+    private fun ensureOffer() {
+        if (currentOffer == null) newOffer()
+    }
 
     private fun newOffer() {
-        val offer = bridge.createOffer()
-        if (offer == null) {
-            pairingMessage.text = "No relay is running. Start the heart on the Relay tab first."
-            return
-        }
-        currentOffer = offer
-        codeLabel.text = offer.code
-        linkField.text = bridge.pairingLink(offer)
-        qrLabel.icon = ImageIcon(QrCode.image(bridge.pairingLink(offer), PairingTabLayout.QR_SIZE - 12))
-        pairingMessage.text = "The code is one-time and expires in ten minutes."
+        pairingMessage.text = "Preparing a reachable invite…"
+        Thread {
+            val offer = bridge.createOffer()
+            SwingUtilities.invokeLater {
+                if (offer == null) {
+                    pairingMessage.text = "PhoneBridge is still starting. Try Connect a bot again in a moment."
+                    return@invokeLater
+                }
+                currentOffer = offer
+                codeLabel.text = offer.code
+                qrLabel.icon = ImageIcon(QrCode.image(bridge.pairingLink(offer), ConnectBotLayout.QR_SIZE - 12))
+                remoteLabel.text = bridge.remoteStatus().indicator
+                pairingMessage.text = "Copy the invite and paste it to your bot. Nothing is allowed until you tap Allow."
+            }
+        }.apply { isDaemon = true; name = "pb-create-offer"; start() }
     }
 
-    private fun cancelOffer() {
-        currentOffer?.let { bridge.cancelOffer(it.code) }
-        clearOffer("Code cancelled.")
-    }
-
-    private fun clearOffer(message: String) {
-        currentOffer = null
-        codeLabel.text = "No code"
-        countdownLabel.text = " "
-        linkField.text = ""
-        qrLabel.icon = null
-        pairingMessage.text = message
-    }
-
-    private fun copyLink() {
+    private fun copyInvite() {
         val offer = currentOffer ?: return
-        val selection = java.awt.datatransfer.StringSelection(bridge.pairingLink(offer))
+        val selection = java.awt.datatransfer.StringSelection(bridge.inviteMessage(offer))
         java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(selection, null)
-        pairingMessage.text = "Pairing link copied."
+        pairingMessage.text = "Invite copied. Paste it to your bot, then wait for the approval prompt."
     }
 
-    private fun savePairingFile() {
+    private fun saveInviteFile() {
         val offer = currentOffer ?: return
         val chooser = JFileChooser()
-        chooser.fileFilter = FileNameExtensionFilter("PhoneBridge pairing file", "pbpair")
+        chooser.fileFilter = FileNameExtensionFilter("PhoneBridge invite file", "pbpair")
         chooser.selectedFile = java.io.File("phonebridge-${offer.code.replace('-', '_')}.pbpair")
         if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return
         val target = chooser.selectedFile.toPath()
@@ -382,86 +378,16 @@ class MainWindow(
         }
     }
 
-    private fun approveSelected() {
-        val selected = selectedPending() ?: return
-        val level = PermissionLevel.parse(levelCombo.selectedItem?.toString().orEmpty()) ?: PermissionLevel.CONTROL
-        if (bridge.approve(selected, level)) {
-            pairingMessage.text = "Approved ${selected.botName} at ${PermissionLevel.min(level, selected.requestedLevel).wire}."
-            reloadPending()
-        } else {
-            pairingMessage.text = "That request is no longer pending."
-        }
-    }
-
-    private fun denySelected() {
-        val selected = selectedPending() ?: return
-        bridge.deny(selected)
-        pairingMessage.text = "Denied ${selected.botName}."
-        reloadPending()
-    }
-
-    private fun selectedPending(): PendingApproval? {
-        val index = pendingTable.selectedRow
-        return if (index in pending.indices) pending[index] else null
-    }
-
-    private fun syncPendingLevel() {
-        val selected = selectedPending() ?: return
-        levelCombo.selectedItem = selected.requestedLevel.wire
-    }
-
-    private fun toggleSelectedBot() {
-        val bot = selectedBot() ?: return
-        bridge.setEnabled(bot.botId, !bot.enabled)
-        reloadBots()
-    }
-
-    private fun toggleMessaging() {
-        val bot = selectedBot() ?: return
-        bridge.setCanMessage(bot.botId, !bot.canMessage)
-        reloadBots()
-    }
-
-    private fun changeSelectedLevel() {
-        val bot = selectedBot() ?: return
-        val levels = arrayOf("view", "control", "full")
-        val chosen = JOptionPane.showInputDialog(
-            frame,
-            "Permission level for ${bot.name}",
-            "Permission level",
-            JOptionPane.QUESTION_MESSAGE,
-            null,
-            levels,
-            bot.level.wire,
-        ) as? String ?: return
-        PermissionLevel.parse(chosen)?.let {
-            bridge.setLevel(bot.botId, it)
-            reloadBots()
-        }
-    }
-
-    private fun unpairSelected() {
-        val bot = selectedBot() ?: return
-        val answer = JOptionPane.showConfirmDialog(
-            frame,
-            "Unpair ${bot.name}? Its key is deleted; the other bots are untouched.",
-            "Unpair bot",
-            JOptionPane.OK_CANCEL_OPTION,
-        )
-        if (answer != JOptionPane.OK_OPTION) return
-        bridge.unpair(bot.botId)
-        reloadBots()
-    }
-
-    private fun selectedBot(): BotRecord? {
-        val index = botsTable.selectedRow
-        return if (index in bots.indices) bots[index] else null
-    }
-
-    private fun kickEveryone() {
+    private fun stopAllBots() {
         bridge.kickEveryone()
         reloadBots()
-        pairingMessage.text = "Every bot was kicked; pairings are kept."
+        refreshHome()
+    }
+
+    private fun saveRemoteAccess() {
+        bridge.setRemoteAccess(remoteAccessBox.isSelected, startWithWindowsBox.isSelected)
+        relayStatus.text = bridge.remoteStatus().indicator
+        refreshHome()
     }
 
     private fun applyRelaySettings() {
@@ -469,9 +395,9 @@ class MainWindow(
             moveHeartHere()
             return
         }
-        val result = bridge.setCustomRelay(relayUrlField.text, relayPinField.text)
+        val result = bridge.setCustomRelay(relayUrlField.text, String(relayPinField.password))
         relayStatus.text = when (result) {
-            is RelayResult.Ok -> "Relay: ${result.url}"
+            is RelayResult.Ok -> "Using the custom connection."
             is RelayResult.Error -> result.message
         }
     }
@@ -479,11 +405,11 @@ class MainWindow(
     private fun moveHeartHere() {
         val result = bridge.moveHeartHere()
         relayStatus.text = when (result) {
-            is RelayResult.Ok -> "Heart now beats on this PC: ${result.url}"
+            is RelayResult.Ok -> "This PC is handling connections."
             is RelayResult.Error -> result.message
         }
         relayThisPc.isSelected = true
-        refreshPanels()
+        refreshHome()
     }
 
     private fun clearLog() {
@@ -491,103 +417,156 @@ class MainWindow(
         reloadLog()
     }
 
-    // ------------------------------------------------------------------ refresh
-
     private fun tick() {
         val offer = currentOffer
         if (offer != null) {
             val remaining = ((offer.expiresAtMillis - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-            countdownLabel.text = if (remaining > 0) "Expires in ${remaining / 60}:${"%02d".format(remaining % 60)}" else "Expired"
+            countdownLabel.text = if (remaining > 0) {
+                "Expires in ${remaining / 60}:${"%02d".format(remaining % 60)}"
+            } else {
+                "Expired"
+            }
             if (remaining == 0L) {
-                clearOffer("The code expired. Click New code for another one.")
-                if (pairingTabShowing()) newOffer()
+                currentOffer = null
+                pairingMessage.text = "This invite expired. Creating a new one…"
+                if (frame.isVisible) newOffer()
             }
         }
-        reloadPending()
-        reloadBots()
+        refreshHome()
+        maybeShowApproval()
         if (logArea.isShowing) reloadLog()
     }
 
-    private fun refreshPanels() {
-        reloadPending()
-        reloadBots()
-        reloadLog()
-        relayStatus.text = bridge.relayStatusText()
+    private fun refreshHome() {
         refreshSnapshot(bridge.snapshot())
+        relayStatus.text = bridge.remoteStatus().detail
     }
 
-    fun refreshSnapshot(snapshot: DesktopSnapshot) {
-        statusLine.text = snapshot.statusText
-        controllerLine.text = if (snapshot.relayConnected) "Relay connected" else "Relay connecting..."
-        deviceLine.text = "Device: ${snapshot.deviceName}  ·  fingerprint ${bridge.fingerprint()}"
-        relayLine.text = "Relay: ${snapshot.heartUrl ?: "not running"}"
-        connectedLine.text = if (snapshot.connectedBots.isEmpty()) {
-            "No bot is connected"
-        } else {
-            "Connected: ${snapshot.connectedBots.joinToString { it.take(8).uppercase() }}"
-        }
+    private fun maybeShowApproval() {
+        val pending = bridge.pendingApprovals()
+        val liveKeys = pending.map { approvalKey(it) }.toSet()
+        shownApprovals.retainAll(liveKeys)
+        val next = pending.firstOrNull { approvalKey(it) !in shownApprovals } ?: return
+        presentApproval(next)
     }
 
-    private fun reloadPending() {
-        val live = bridge.pendingApprovals()
-        if (live.size == pending.size && live.map { it.botId } == pending.map { it.botId }) return
-        pending = live
-        pendingModel.rowCount = 0
-        for (approval in pending) {
-            pendingModel.addRow(arrayOf(approval.botName, approval.botFingerprint, approval.requestedLevel.wire))
-        }
-        if (pending.isNotEmpty() && pendingTable.selectedRow < 0) {
-            pendingTable.selectionModel.setSelectionInterval(0, 0)
-            syncPendingLevel()
-        }
+    private fun presentApproval(pending: PendingApproval) {
+        val key = approvalKey(pending)
+        if (key in shownApprovals && approvalDialog?.isVisible == true) return
+        shownApprovals.add(key)
+        approvalDialog?.dispose()
+        val dialog = ApprovalDialog(
+            owner = frame,
+            pending = pending,
+            onAllow = { level ->
+                if (bridge.approve(pending, level)) {
+                    pairingMessage.text = "${pending.botName} is connected."
+                }
+                shownApprovals.remove(key)
+                refreshHome()
+            },
+            onDeny = {
+                bridge.deny(pending)
+                pairingMessage.text = "Denied ${pending.botName}."
+                shownApprovals.remove(key)
+                refreshHome()
+            },
+        )
+        approvalDialog = dialog
+        dialog.showFront()
     }
 
     private fun reloadBots() {
         val live = bridge.bots()
-        val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
-        bots = live
-        botsModel.rowCount = 0
-        for (bot in live) {
-            botsModel.addRow(
-                arrayOf(
-                    bot.name,
-                    bot.fingerprint,
-                    bot.level.wire,
-                    if (bot.enabled) "on" else "off",
-                    if (bot.canMessage) "on" else "off",
-                    if (bot.lastSeen > 0) stamp.format(Instant.ofEpochMilli(bot.lastSeen)) else "never",
-                ),
-            )
+        val snapshot = bridge.snapshot()
+        botsPanel.removeAll()
+        if (live.isEmpty()) {
+            botsPanel.add(JLabel("No bots connected yet."))
+        } else {
+            for (bot in live) {
+                botsPanel.add(botRow(bot, snapshot.connectedBots.contains(bot.botId)))
+                botsPanel.add(Box.createVerticalStrut(6))
+            }
         }
-        val names = listOf<String?>(null) + live.map { it.botId }
-        if (names != logBotIds) {
-            logBotIds = names
-            val selected = logFilter.selectedIndex
-            logFilter.removeAllItems()
-            logFilter.addItem("All bots")
-            for (bot in live) logFilter.addItem(bot.name)
-            if (selected in 0 until logFilter.itemCount) logFilter.selectedIndex = selected
+        botsPanel.revalidate()
+        botsPanel.repaint()
+    }
+
+    private fun botRow(bot: BotRecord, connected: Boolean): JComponent {
+        val row = JPanel(BorderLayout(8, 0))
+        row.border = BorderFactory.createEmptyBorder(6, 8, 6, 8)
+        val state = when {
+            !bot.enabled -> "Off"
+            connected -> "Connected"
+            else -> "Paired"
         }
+        val label = JLabel("${bot.name}  ·  ${PermissionCopy.label(bot.level)}  ·  $state")
+        val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0))
+        buttons.add(JButton(if (bot.enabled) "Turn off" else "Turn on").apply {
+            addActionListener {
+                bridge.setEnabled(bot.botId, !bot.enabled)
+                reloadBots()
+            }
+        })
+        buttons.add(JButton("Disconnect").apply {
+            addActionListener {
+                bridge.setEnabled(bot.botId, false)
+                reloadBots()
+            }
+        })
+        buttons.add(JButton("Remove").apply {
+            addActionListener {
+                val answer = JOptionPane.showConfirmDialog(
+                    frame,
+                    "Remove ${bot.name}? It will need a new invite to connect again.",
+                    "Remove bot",
+                    JOptionPane.OK_CANCEL_OPTION,
+                )
+                if (answer == JOptionPane.OK_OPTION) {
+                    bridge.unpair(bot.botId)
+                    reloadBots()
+                }
+            }
+        })
+        row.add(label, BorderLayout.CENTER)
+        row.add(buttons, BorderLayout.EAST)
+        return row
     }
 
     private fun reloadLog() {
-        val filterIndex = logFilter.selectedIndex
-        val botId = if (filterIndex > 0 && filterIndex - 1 < bots.size) bots[filterIndex - 1].botId else null
-        val entries = bridge.activityEntries(300, botId)
+        val entries = bridge.activityEntries(300, null)
         logArea.text = if (entries.isEmpty()) "No activity yet." else entries.joinToString("\n") { it.line() }
         logArea.caretPosition = 0
     }
 
-    private fun connectedSummary(): String {
-        val snapshot = bridge.snapshot()
-        if (snapshot.connectedBots.isEmpty()) return "No bot is connected."
-        return snapshot.connectedBots.joinToString("\n") { id ->
-            val record = bots.firstOrNull { it.botId == id }
-            "${record?.name ?: id} — ${record?.fingerprint ?: ""} (${record?.level?.wire ?: "?"})"
+    private fun plainStatus(snapshot: DesktopSnapshot): String {
+        val pending = bridge.pendingApprovals()
+        return when {
+            pending.isNotEmpty() -> "Waiting for your approval"
+            snapshot.controllerName != null -> "${snapshot.controllerName} is controlling this PC"
+            snapshot.relayConnected -> "Ready for bots"
+            else -> "Starting…"
         }
     }
 
+    private fun paintBanner(snapshot: DesktopSnapshot) {
+        val pending = bridge.pendingApprovals().isNotEmpty()
+        val (bg, fg) = when {
+            pending -> Color(0xFF, 0xF3, 0xCD) to Color(0x6B, 0x4F, 0x00)
+            snapshot.controller != null -> Color(0xD6, 0xEA, 0xFF) to Color(0x0B, 0x3D, 0x91)
+            snapshot.relayConnected -> Color(0xD9, 0xF2, 0xE3) to Color(0x1B, 0x5E, 0x20)
+            else -> Color(0xEE, 0xEE, 0xEE) to Color(0x33, 0x33, 0x33)
+        }
+        statusBanner.background = bg
+        statusBanner.foreground = fg
+    }
+
+    private fun approvalKey(pending: PendingApproval): String = pending.botId + ":" + pending.botFingerprint
+
     private companion object {
-        const val PAIRING_TAB = 1
+        const val HOME = "home"
+        const val CONNECT = "connect"
+        const val ACTIVITY = "activity"
+        const val SETTINGS = "settings"
     }
 }

@@ -57,7 +57,7 @@ class ApprovalControllerTest {
         assertEquals("Claude", view.botName)
         assertEquals(approval.botFingerprint, view.fingerprint)
         assertEquals(PermissionLevel.FULL, view.requestedLevel)
-        assertEquals("Full", view.requestedLabel)
+        assertEquals("Full control", view.requestedLabel)
         assertEquals(600L, view.secondsRemaining(now))
     }
 

@@ -106,11 +106,14 @@ export function registerPhoneBridgeTools(server: McpServer, context: ToolContext
     {
       title: "Pair with a phone",
       description:
-        "Pair with an Android phone using a short code (e.g. 7K4-Q9M), a phonebridge://pair link, an " +
-        "offer JSON object or a .pbpair file. The phone shows an 'Allow this bot?' prompt; pairing " +
-        "succeeds only when the user taps Allow.",
+        "Pair with a PhoneBridge device using a pasted invite message, a short code (e.g. 7K4-Q9M), " +
+        "a phonebridge://pair link, an offer JSON object or a .pbpair file. The invite already contains " +
+        "the reachable relay address, so --relay is not needed. The device shows an approval prompt; " +
+        "pairing succeeds only when the user taps Allow.",
       inputSchema: {
-        input: z.string().describe("Short code, phonebridge:// link, offer JSON or path to a .pbpair file."),
+        input: z
+          .string()
+          .describe("Pasted invite message, short code, phonebridge:// link, offer JSON or path to a .pbpair file."),
         relay_url: z
           .string()
           .optional()

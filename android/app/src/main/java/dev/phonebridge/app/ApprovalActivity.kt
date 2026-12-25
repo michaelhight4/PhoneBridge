@@ -81,7 +81,7 @@ class ApprovalActivity : Activity() {
         }
         view = pending
 
-        name.text = pending.botName
+        name.text = getString(R.string.approval_name_format, pending.botName)
         fingerprint.text = getString(R.string.approval_fingerprint_format, pending.fingerprint)
         requested.text = getString(R.string.approval_requested_format, pending.requestedLabel)
 
@@ -139,9 +139,9 @@ class ApprovalActivity : Activity() {
     }
 
     private fun PermissionLevel.displayName(): String = when (this) {
-        PermissionLevel.VIEW -> "View"
-        PermissionLevel.CONTROL -> "Control"
-        PermissionLevel.FULL -> "Full"
+        PermissionLevel.VIEW -> "Look only"
+        PermissionLevel.CONTROL -> "Look and control"
+        PermissionLevel.FULL -> "Full control"
     }
 
     @Suppress("DEPRECATION")

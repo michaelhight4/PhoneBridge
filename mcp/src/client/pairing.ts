@@ -74,7 +74,11 @@ export async function parsePairingInput(
     throw new PhoneBridgeError("bad_input", "pairing input is empty");
   }
   const value = input.trim();
+  const embeddedLink = extractPairingLink(value);
 
+  if (embeddedLink !== undefined) {
+    return { kind: "offer", offer: await parseLink(embeddedLink, options), source: "link" };
+  }
   if (value.toLowerCase().startsWith(LINK_PREFIX)) {
     return { kind: "offer", offer: await parseLink(value, options), source: "link" };
   }
@@ -90,7 +94,7 @@ export async function parsePairingInput(
   }
   throw new PhoneBridgeError(
     "bad_input",
-    "pairing input is not a phonebridge:// link, a .pbpair file, an offer JSON object or a short code",
+    "pairing input is not a pasted invite, a phonebridge:// link, a .pbpair file, an offer JSON object or a short code",
     { input: redact(value) },
   );
 }
@@ -161,7 +165,7 @@ export async function parseOfferJson(json: string, options: ParseOptions = {}): 
   const code = parseCode(codeValue).code;
 
   if (options.now !== undefined && options.allowExpired !== true && expiresAt <= options.now) {
-    throw new PhoneBridgeError("expired", "pairing offer has expired; create a new one on the phone", {
+    throw new PhoneBridgeError("expired", "This invite expired. Ask the user to press Connect a bot again.", {
       expiresAt,
     });
   }
@@ -280,7 +284,22 @@ export function redact(value: string): string {
 }
 
 export function isPairingLink(value: string): boolean {
-  return value.trim().toLowerCase().startsWith(LINK_PREFIX);
+  return extractPairingLink(value) !== undefined || value.trim().toLowerCase().startsWith(LINK_PREFIX);
+}
+
+/** Pulls a `phonebridge://pair?d=` link out of a pasted invite or surrounding chat text. */
+export function extractPairingLink(text: string): string | undefined {
+  const match = /phonebridge:\/\/pair\?d=[A-Za-z0-9_\-]+/i.exec(text);
+  return match?.[0];
+}
+
+/** The ready-to-paste message the apps copy for a bot. */
+export function pairingInviteMessage(link: string): string {
+  return (
+    "Please connect to my PhoneBridge. Use the PhoneBridge connector to pair with this invite:\n" +
+    `${link}\n` +
+    "Then wait for me to approve you."
+  );
 }
 
 export { formatCode };

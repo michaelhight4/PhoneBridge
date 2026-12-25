@@ -125,6 +125,11 @@ class DesktopHeart(
             .getOrDefault(false)
     }
 
+    /** Loopback HTTPS URL cloudflared should point at, or null when the heart is not running here. */
+    fun localHttpsUrl(): String? = synchronized(lock) {
+        relay?.takeIf { it.isRunning }?.let { "https://127.0.0.1:${it.port}" }
+    }
+
     fun relayStats(): String {
         val handle = synchronized(lock) { relay } ?: return "Heart not running here"
         val stats = handle.stats()

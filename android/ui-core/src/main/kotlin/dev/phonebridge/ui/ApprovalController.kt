@@ -7,11 +7,11 @@ import dev.phonebridge.core.model.PermissionLevel
 import dev.phonebridge.core.pairing.PairingManager
 import dev.phonebridge.core.pairing.PendingApproval
 
-/** `View` / `Control` / `Full`, for buttons and rows. */
+/** Plain-English permission names for buttons, rows and the approval card. */
 fun PermissionLevel.displayLabel(): String = when (this) {
-    PermissionLevel.VIEW -> "View"
-    PermissionLevel.CONTROL -> "Control"
-    PermissionLevel.FULL -> "Full"
+    PermissionLevel.VIEW -> "Look only"
+    PermissionLevel.CONTROL -> "Look and control"
+    PermissionLevel.FULL -> "Full control"
 }
 
 /** What the "Allow this bot?" screen shows: name, fingerprint, requested level and time left. */

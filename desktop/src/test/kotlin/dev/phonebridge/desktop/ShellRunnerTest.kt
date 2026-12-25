@@ -12,8 +12,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 
 class ShellRunnerTest {
+
+    private fun assumeWindowsShells() {
+        assumeTrue(
+            System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
+            "powershell.exe and cmd.exe are only present on Windows",
+        )
+    }
 
     private class FakeProcess(
         stdout: String,
@@ -94,6 +102,7 @@ class ShellRunnerTest {
 
     @Test
     fun runsRealPowerShellAndCmdCommands() {
+        assumeWindowsShells()
         val runner = ShellRunner()
         val ps = runner.run("Write-Output 'pb-hello'", 60_000, ShellKind.POWERSHELL)
         assertEquals(0, ps.exit, "powershell stderr: ${ps.stderr}")
@@ -106,6 +115,7 @@ class ShellRunnerTest {
 
     @Test
     fun timesOutARealSlowCommand() {
+        assumeWindowsShells()
         val output = ShellRunner().run("Start-Sleep -Seconds 30", 800, ShellKind.POWERSHELL)
         assertTrue(output.timedOut, "a 30 second sleep must be killed at 800 ms")
         assertEquals(-1, output.exit)

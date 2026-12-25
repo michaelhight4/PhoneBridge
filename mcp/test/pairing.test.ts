@@ -64,6 +64,19 @@ describe("pairing short codes (CRC-5, as in :core)", () => {
 });
 
 describe("pairing input parsing", () => {
+  it("parses a pasted invite that contains a phonebridge:// link", async () => {
+    const offer = await testOffer({ relay_pin: RELAY_PIN });
+    const invite =
+      "Please connect to my PhoneBridge. Use the PhoneBridge connector to pair with this invite:\n" +
+      `${encodePairingLink(offer)}\nThen wait for me to approve you.`;
+    const parsed = await parsePairingInput(invite, { now: NOW });
+    expect(parsed.kind).toBe("offer");
+    if (parsed.kind !== "offer") return;
+    expect(parsed.source).toBe("link");
+    expect(parsed.offer.relay).toBe(RELAY);
+    expect(parsed.offer.code).toBe(offer.code);
+  });
+
   it("parses a phonebridge:// link", async () => {
     const offer = await testOffer({ relay_pin: RELAY_PIN });
     const parsed = await parsePairingInput(encodePairingLink(offer), { now: NOW });

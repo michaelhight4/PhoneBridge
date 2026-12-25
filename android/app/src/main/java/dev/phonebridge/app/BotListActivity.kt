@@ -64,9 +64,9 @@ class BotListActivity : Activity() {
     }
 
     private fun shortName(level: PermissionLevel): String = when (level) {
-        PermissionLevel.VIEW -> "View"
-        PermissionLevel.CONTROL -> "Control"
-        PermissionLevel.FULL -> "Full"
+        PermissionLevel.VIEW -> "Look only"
+        PermissionLevel.CONTROL -> "Look and control"
+        PermissionLevel.FULL -> "Full control"
     }
 
     private fun confirmUnpair(row: BotRow) {
@@ -155,9 +155,9 @@ class BotListActivity : Activity() {
         }
 
         private fun levelShort(level: PermissionLevel): String = when (level) {
-            PermissionLevel.VIEW -> "View"
-            PermissionLevel.CONTROL -> "Control"
-            PermissionLevel.FULL -> "Full"
+            PermissionLevel.VIEW -> "Look only"
+            PermissionLevel.CONTROL -> "Look and control"
+            PermissionLevel.FULL -> "Full control"
         }
     }
 }

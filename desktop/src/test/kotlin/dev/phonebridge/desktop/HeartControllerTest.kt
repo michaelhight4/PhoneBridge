@@ -73,6 +73,20 @@ class HeartControllerTest {
     }
 
     @Test
+    fun aPublicTunnelUrlIsAdvertisedWithoutTheLocalPin() {
+        val remote = object : dev.phonebridge.desktop.app.RemoteAccess {
+            override fun status() = dev.phonebridge.desktop.app.RemoteAccessStatus(
+                kind = dev.phonebridge.desktop.app.RemoteAccessKind.PUBLIC,
+                publicWssUrl = "wss://demo.trycloudflare.com",
+                detail = "ready",
+            )
+        }
+        val tunneled = HeartController(store, heart, log, remoteAccess = remote)
+        assertEquals("wss://demo.trycloudflare.com", tunneled.offerUrl())
+        assertNull(tunneled.offerPin())
+    }
+
+    @Test
     fun moveHeartHereSavesAndLogs() {
         val result = controller.moveHeartHere()
         assertTrue(result is RelayResult.Ok)

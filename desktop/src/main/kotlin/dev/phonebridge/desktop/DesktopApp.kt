@@ -48,9 +48,9 @@ class DesktopApp(
                 val trayApp = TrayApp(
                     TrayApp.Actions(
                         open = { showWindow() },
-                        pair = { mainWindow.focusTab(1) },
-                        bots = { mainWindow.focusTab(2) },
-                        activity = { mainWindow.focusTab(3) },
+                        pair = { mainWindow.showConnect() },
+                        bots = { mainWindow.showHome() },
+                        activity = { mainWindow.showActivity() },
                         toggleIndicator = { toggleIndicator() },
                         kickEveryone = { bridge.kickEveryone() },
                         quit = { quit(0) },
@@ -66,6 +66,10 @@ class DesktopApp(
             out("headless session: running without windows; use a desktop session to pair bots")
         }
         bridge.setSnapshotListener { snapshot -> SwingUtilities.invokeLater { onSnapshot(snapshot) } }
+        bridge.setPairingListener { pending ->
+            tray?.notify("PhoneBridge", "${pending.botName} wants to connect")
+            window?.onPairingRequest(pending)
+        }
 
         Thread {
             try {

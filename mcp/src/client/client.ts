@@ -247,8 +247,9 @@ export class PhoneBridgeClient {
         peerId: offer.deviceId,
         name: deviceName,
         publicKey: toBase64Url(offer.devicePublicKey),
-        relayUrl: offer.relay,
-        ...(offer.relayPin === undefined ? {} : { relayPin: offer.relayPin }),
+        // A relay_moved frame during the handshake may already have replaced the offer's URL.
+        relayUrl: session.device.relayUrl,
+        ...(session.device.relayPin === undefined ? {} : { relayPin: session.device.relayPin }),
         level: granted,
         pairedAt: new Date(this.now()).toISOString(),
         botName,
@@ -540,17 +541,32 @@ export class PhoneBridgeClient {
   private replaceSession(session: DeviceSession): void {
     if (this.session !== undefined && this.session !== session) this.session.close("replaced");
     this.session = session;
+    this.syncStoredRelay(session);
     session.onEvent((event) => {
       if (event.event !== "relay_moved") return;
       const data = event.data as Record<string, unknown> | undefined;
       const newUrl = typeof data?.["new_url"] === "string" ? data["new_url"] : undefined;
       if (newUrl === undefined) return;
-      this.keystore.patchDevice(session.device.peerId, { relayUrl: newUrl });
+      this.keystore.patchDevice(session.device.peerId, {
+        relayUrl: newUrl,
+        relayPin: session.device.relayPin,
+      });
       void this.keystore.flush();
     });
     session.onClose(() => {
       if (this.session === session) this.session = undefined;
     });
+  }
+
+  private syncStoredRelay(session: DeviceSession): void {
+    const stored = this.keystore.devices().find((device) => device.peerId === session.device.peerId);
+    if (stored === undefined) return;
+    if (stored.relayUrl === session.device.relayUrl && stored.relayPin === session.device.relayPin) return;
+    this.keystore.patchDevice(session.device.peerId, {
+      relayUrl: session.device.relayUrl,
+      relayPin: session.device.relayPin,
+    });
+    void this.keystore.flush();
   }
 
   private async botRelay(device: StoredDevice, relayUrlOverride?: string): Promise<RelayConnection> {

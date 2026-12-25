@@ -158,6 +158,41 @@ class DesktopSessionHandlerTest {
     }
 
     @Test
+    fun anAlreadyPairedBotCanRePairWithAFreshInvite() {
+        pairBot()
+        val offer = pairing.createOffer("wss://new-relay.test:8443", "Test PC")
+        val sealed = PairingClient.createRequest(offer, bot, requestedLevel = PermissionLevel.CONTROL)
+
+        handler.onRoute(route(sealed.sealed))
+
+        val approval = assertNotNull(pending, "a paired bot with a fresh invite must reach the approval prompt")
+        assertEquals(bot.peerId, approval.botId)
+        assertTrue(handler.approve(approval, PermissionLevel.CONTROL) != null)
+        val result = PairingClient.openResult(offer, sent.removeAt(sent.lastIndex).second)
+        assertTrue(result.ok)
+        assertEquals(1, registry.list().size)
+        assertEquals(PermissionLevel.CONTROL, registry.get(bot.peerId)?.level)
+    }
+
+    @Test
+    fun aPairedBotCanReconnectWithAFreshNoiseHandshake() {
+        pairBot()
+        connect()
+        val second = connect()
+        sent.clear()
+
+        handler.onRoute(route(second.sealText(AppMessages.encodeRequest(AppMessages.request("r2", StatusArgs)))))
+
+        val response = PbJson.decodeFromString(
+            AppResponse.serializer(),
+            second.openText(sent.removeAt(sent.lastIndex).second),
+        )
+        assertTrue(response.ok)
+        assertEquals("r2", response.id)
+        assertTrue(state.isConnected(bot.peerId))
+    }
+
+    @Test
     fun aDisabledBotIsIgnored() {
         pairBot(enabled = false)
         val botSession = E2ESession(NoiseRole.INITIATOR, bot.keys)

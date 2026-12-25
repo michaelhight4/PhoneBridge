@@ -64,14 +64,28 @@ class SessionHandler(
             tryPairing(payload)
             return
         }
+        // A fresh invite lets an already paired bot learn a new relay URL (and re-approve). The
+        // sealed pair_request is indistinguishable from Noise bytes before decryption, so try the
+        // live offers first; a non-matching offer leaves the frame untouched for the Noise path.
+        if (tryPairing(payload)) return
         if (!record.enabled) return
 
-        val session = synchronized(lock) {
-            sessions.getOrPut(from) { E2ESession(NoiseRole.RESPONDER, identity.keys) }
-        }
         when (payload.firstOrNull()) {
-            Frame.HANDSHAKE -> handleHandshake(from, record, session, payload)
-            Frame.TRANSPORT -> handleTransport(from, record, session, payload)
+            Frame.HANDSHAKE -> {
+                val session = synchronized(lock) {
+                    val current = sessions[from]
+                    if (current != null && !current.isEstablished) {
+                        current
+                    } else {
+                        E2ESession(NoiseRole.RESPONDER, identity.keys).also { sessions[from] = it }
+                    }
+                }
+                handleHandshake(from, record, session, payload)
+            }
+            Frame.TRANSPORT -> {
+                val session = synchronized(lock) { sessions[from] } ?: return
+                handleTransport(from, record, session, payload)
+            }
             else -> Unit
         }
     }
@@ -216,7 +230,7 @@ class SessionHandler(
         onSessionsChanged()
     }
 
-    private fun tryPairing(payload: ByteArray) {
+    private fun tryPairing(payload: ByteArray): Boolean {
         // The relay route carries the sealed pair_request. Try every live offer (a handful at most);
         // only the matching secret decrypts, and PairingManager burns it on first use.
         for (offer in pairingManager.liveOffers()) {
@@ -228,7 +242,8 @@ class SessionHandler(
                 continue
             }
             onPairing(pending, offer.expiresAtMillis)
-            return
+            return true
         }
+        return false
     }
 }

@@ -74,6 +74,22 @@ secret.
 Verified end to end against the real Kotlin relay (`relay/build/install/phonebridge-relay`) on loopback
 for link pairing, short-code pairing, the Noise handshake, commands and events.
 
+### Relay URL changes and re-pairing
+
+Quick-tunnel relays (cloudflared) get a new URL whenever they restart. The bot updates its stored
+`relayUrl` in two ways:
+
+- **While connected**: a `relay_moved` envelope replaces the stored `relayUrl` and drops the old
+  certificate pin, which belonged to the previous URL; the change is persisted to the keystore.
+- **With a fresh invite from the same device**: pairing again with a new link/code/file goes through
+  the normal sealed `pair_request` / user approval flow. Approving it replaces the bot's stored
+  record (same bot `peer_id`) with the offer's new `relayUrl` and `relayPin`, persisted to the
+  keystore. Previously the device routed every frame from a known bot straight into its Noise
+  session, so the sealed `pair_request` was ignored, the bot timed out and kept the stale URL; the
+  desktop and Android session handlers now try the live pairing offers first and only fall back to
+  Noise when none decrypt. A fresh Noise handshake from an existing bot also replaces an old
+  established session, so re-pairing and reconnecting both work.
+
 ## Licence
 
 MIT, like the rest of PhoneBridge. Dependency licences are recorded in

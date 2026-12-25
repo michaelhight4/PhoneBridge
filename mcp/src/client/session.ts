@@ -482,6 +482,7 @@ export class DeviceSession {
 
   private handleRelayMoved(envelope: Envelope): void {
     if (typeof envelope.new_url !== "string" || envelope.new_url.trim() === "") return;
+    if (envelope.new_url !== this.device.relayUrl) this.device.relayPin = undefined;
     this.device.relayUrl = envelope.new_url;
     this.emit({
       event: "relay_moved",

@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MockRelay } from "./helpers/mockRelay.js";
 import { MockDevice } from "./helpers/mockDevice.js";
 import { PhoneBridgeClient } from "../src/client/client.js";
-import { createIdentity, randomBytes } from "../src/client/crypto.js";
+import { createIdentity, randomBytes, sha256 } from "../src/client/crypto.js";
 import { makeCode } from "../src/client/codes.js";
-import { toBase64Url } from "../src/client/bytes.js";
+import { toBase64Url, utf8 } from "../src/client/bytes.js";
+import { encodePairingLink } from "../src/client/pairing.js";
 
 async function tempHome(): Promise<string> {
   return mkdtemp(join(tmpdir(), "phonebridge-test-"));
@@ -186,6 +187,78 @@ describe("pairing and Noise sessions over a mock relay", () => {
     expect(events).toContainEqual({ event: "queue_position", data: { position: 2 } });
     expect(events.map((event) => event.event)).toContain("relay_moved");
     expect(client.devices()[0]?.relayUrl).toBe("wss://relay2.example.test:8765");
+  });
+
+  it("pairs again with a fresh invite from the same device and saves its new relay URL", async () => {
+    const relay = new MockRelay();
+    await relay.listen();
+    const home = await tempHome();
+    const device = await MockDevice.create({ relayUrl: relay.url(), autoPair: true, level: "control" });
+    const first = await device.createOffer(relay);
+    const client = await PhoneBridgeClient.open({ home, botName: "repair-bot" });
+    try {
+      const initial = await client.pair(first.link, { requestedLevel: "control" });
+      expect(initial.device.relayUrl).toBe(relay.url());
+
+      const fresh = await device.createOffer(relay);
+      const movedUrl = `${relay.url().replace(/\/+$/, "")}/`;
+      expect(movedUrl).not.toBe(relay.url());
+      const pin = toBase64Url(sha256(utf8("fresh relay certificate")));
+      const freshLink = encodePairingLink({ ...fresh.offer, relay: movedUrl, relay_pin: pin });
+
+      const outcome = await client.pair(freshLink, { requestedLevel: "control" });
+      expect(outcome.device.peerId).toBe(device.peerId);
+      expect(outcome.device.relayUrl).toBe(movedUrl);
+      expect(outcome.device.relayPin).toBe(pin);
+      expect(client.devices()).toHaveLength(1);
+      expect(client.devices()[0]).toMatchObject({ relayUrl: movedUrl, relayPin: pin });
+
+      const reopened = await PhoneBridgeClient.open({ home });
+      try {
+        expect(reopened.devices()[0]).toMatchObject({ relayUrl: movedUrl, relayPin: pin });
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      await client.close();
+      await device.stop();
+      await relay.close();
+    }
+  });
+
+  it("clears the old certificate pin and persists the new relay URL after relay_moved", async () => {
+    const relay = new MockRelay();
+    await relay.listen();
+    const home = await tempHome();
+    const device = await MockDevice.create({ relayUrl: relay.url(), autoPair: true, level: "control" });
+    const pin = toBase64Url(sha256(utf8("original relay certificate")));
+    const { link } = await device.createOffer(relay, { relayPin: pin });
+    const client = await PhoneBridgeClient.open({ home, botName: "moved-bot" });
+    let closed = false;
+    try {
+      await client.pair(link, { requestedLevel: "control" });
+      expect(client.devices()[0]?.relayPin).toBe(pin);
+      await client.connect();
+      const newUrl = "wss://relay-moved.example.test:8765";
+      relay.broadcast({ type: "relay_moved", new_url: newUrl, token: "one-time", expires: 1_900_000_000 });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(client.devices()[0]).toMatchObject({ relayUrl: newUrl });
+      expect(client.devices()[0]?.relayPin).toBeUndefined();
+
+      await client.close();
+      closed = true;
+      const reopened = await PhoneBridgeClient.open({ home });
+      try {
+        expect(reopened.devices()[0]).toMatchObject({ relayUrl: newUrl });
+        expect(reopened.devices()[0]?.relayPin).toBeUndefined();
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      if (!closed) await client.close();
+      await device.stop();
+      await relay.close();
+    }
   });
 
   it("reports peer_offline when the relay cannot reach the device", async () => {

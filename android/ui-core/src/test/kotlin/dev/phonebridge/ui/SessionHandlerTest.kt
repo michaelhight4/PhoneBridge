@@ -129,6 +129,37 @@ class SessionHandlerTest {
     }
 
     @Test
+    fun anAlreadyPairedBotCanRePairWithAFreshInvite() {
+        pairBot()
+        val offer = pairing.createOffer("ws://127.0.0.1:9443", deviceName = "phone")
+        val sealed = PairingClient.createRequest(offer, bot, requestedLevel = PermissionLevel.CONTROL)
+
+        handler.onRoute(route(sealed.sealed))
+
+        val approval = assertNotNull(pending, "a paired bot with a fresh invite must reach Allow this bot?")
+        assertEquals(bot.peerId, approval.botId)
+        assertEquals(offer.expiresAtMillis, pendingExpiry)
+    }
+
+    @Test
+    fun aPairedBotCanReconnectWithAFreshNoiseHandshake() {
+        pairBot()
+        connect(E2ESession(NoiseRole.INITIATOR, bot.keys))
+        val second = connect(E2ESession(NoiseRole.INITIATOR, bot.keys))
+        sent.clear()
+
+        handler.onRoute(route(second.sealText(AppMessages.encodeRequest(AppMessages.request("r2", StatusArgs)))))
+
+        val response = PbJson.decodeFromString(
+            AppResponse.serializer(),
+            second.openText(sent.removeAt(sent.lastIndex).second),
+        )
+        assertTrue(response.ok)
+        assertEquals("r2", response.id)
+        assertTrue(state.isConnected(bot.peerId))
+    }
+
+    @Test
     fun aDisabledBotIsNotAnswered() {
         registry.put(
             BotRecord(
